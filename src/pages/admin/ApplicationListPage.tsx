@@ -5,15 +5,18 @@ import ArrowRight from "../../assets/arrowRight.svg";
 import CloseButton from "../../assets/CloseButton.svg";
 import Calender from "../../assets/calender.svg";
 import Footer from "../../components/Footer";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import Calendar from "react-calendar";
 import "react-calendar/dist/Calendar.css";
+
 import {
   getApplyList,
   downloadMonthlyExcel,
   downloadSummaryExcel,
 } from "../../services/apply";
+
 import type { Applicant } from "../../services/apply";
+import PrintPopup from "../../components/PrintPopup";
 
 const mealLabel: Record<string, string> = {
   LUNCH: "중식",
@@ -28,12 +31,18 @@ const is404 = (err: unknown): boolean =>
   "status" in err &&
   (err as { status: number }).status === 404;
 
+type PrintMode = "monthly" | "summary";
+
 const ApplicationListPage = () => {
   const [isOpen, setIsOpen] = useState<boolean>(false);
+  const [printMode, setPrintMode] = useState<PrintMode | null>(null);
+  const printPopupId = useRef(0);
+
   const [selectedDate, setSelectedDate] = useState<Date>(() => {
     const saved = sessionStorage.getItem("selectedDate");
     return saved ? new Date(saved) : new Date();
   });
+
   const [allApplicantList, setAllApplicantList] = useState<Applicant[]>([]);
 
   const updateSelectedDate = (date: Date) => {
@@ -45,7 +54,18 @@ const ApplicationListPage = () => {
     const y = date.getFullYear();
     const m = (date.getMonth() + 1).toString().padStart(2, "0");
     const d = date.getDate().toString().padStart(2, "0");
+
     return `${y} / ${m} / ${d}`;
+  };
+
+  const openPrintPopup = (mode: PrintMode) => {
+    printPopupId.current += 1;
+    setPrintMode(mode);
+  };
+
+  const closePrintPopup = () => {
+    printPopupId.current += 1;
+    setPrintMode(null);
   };
 
   useEffect(() => {
@@ -54,10 +74,14 @@ const ApplicationListPage = () => {
 
     getApplyList(date)
       .then((list) => {
-        if (!cancelled) setAllApplicantList(list);
+        if (!cancelled) {
+          setAllApplicantList(list);
+        }
       })
       .catch(() => {
-        if (!cancelled) alert("신청자 목록 조회에 실패했습니다.");
+        if (!cancelled) {
+          alert("신청자 목록 조회에 실패했습니다.");
+        }
       });
 
     return () => {
@@ -83,6 +107,7 @@ const ApplicationListPage = () => {
     <Body>
       <TotalContainer>
         <Header title="신청자리스트" showBack />
+
         <UpsideBox>
           <YearNavigator>
             <img src={ArrowLeft} onClick={goToPrevDay} alt="이전 날짜" />
@@ -95,6 +120,7 @@ const ApplicationListPage = () => {
             <CalenderText>달력 보기</CalenderText>
           </CalenderButton>
         </UpsideBox>
+
         <TableWrapper>
           <Table>
             <Thead>
@@ -128,45 +154,16 @@ const ApplicationListPage = () => {
         </TableWrapper>
 
         <ButtonBox>
-          <OutputButton
-            onClick={async () => {
-              try {
-                await downloadMonthlyExcel(
-                  selectedDate.getFullYear(),
-                  selectedDate.getMonth() + 1,
-                );
-              } catch (err) {
-                alert(
-                  is404(err)
-                    ? "해당 월의 신청 데이터가 없습니다."
-                    : "엑셀 다운로드에 실패했습니다.",
-                );
-              }
-            }}
-          >
-            신청자 월별 액셀 출력
+          <OutputButton onClick={() => openPrintPopup("monthly")}>
+            신청자 월별 엑셀 출력
           </OutputButton>
 
-          <OutputButton
-            onClick={async () => {
-              try {
-                await downloadSummaryExcel(
-                  selectedDate.getFullYear(),
-                  selectedDate.getMonth() + 1,
-                );
-              } catch (err) {
-                alert(
-                  is404(err)
-                    ? "해당 월의 총괄 데이터가 없습니다."
-                    : "총괄표 다운로드에 실패했습니다.",
-                );
-              }
-            }}
-          >
+          <OutputButton onClick={() => openPrintPopup("summary")}>
             총괄표 출력
           </OutputButton>
         </ButtonBox>
       </TotalContainer>
+
       {isOpen && (
         <ModalOverlay onClick={() => setIsOpen(false)}>
           <CalendarBody onClick={(e) => e.stopPropagation()}>
@@ -175,6 +172,7 @@ const ApplicationListPage = () => {
               alt="닫기"
               onClick={() => setIsOpen(false)}
             />
+
             <StyledCalendar
               value={selectedDate}
               onChange={(date) => {
@@ -185,13 +183,55 @@ const ApplicationListPage = () => {
               view="month"
               prev2Label={null}
               next2Label={null}
-              prevLabel={<img src={ArrowLeft} />}
-              nextLabel={<img src={ArrowRight} />}
+              prevLabel={<img src={ArrowLeft} alt="이전" />}
+              nextLabel={<img src={ArrowRight} alt="다음" />}
               formatDay={(_, date) => String(date.getDate())}
             />
           </CalendarBody>
         </ModalOverlay>
       )}
+
+      {printMode && (
+        <PrintPopup
+          printLabel={
+            printMode === "summary" ? "총괄표 출력" : "신청자 월별 엑셀 출력"
+          }
+          initialYear={selectedDate.getFullYear()}
+          initialMonth={selectedDate.getMonth() + 1}
+          onClose={closePrintPopup}
+          onPrint={async (year, month) => {
+            const requestId = printPopupId.current;
+            const requestedMode = printMode;
+
+            try {
+              if (requestedMode === "summary") {
+                await downloadSummaryExcel(year, month);
+              } else {
+                await downloadMonthlyExcel(year, month);
+              }
+
+              if (printPopupId.current === requestId) {
+                closePrintPopup();
+              }
+            } catch (err) {
+              if (is404(err)) {
+                alert(
+                  requestedMode === "summary"
+                    ? "해당 월의 총괄 데이터가 없습니다."
+                    : "해당 월의 신청 데이터가 없습니다.",
+                );
+              } else {
+                alert(
+                  requestedMode === "summary"
+                    ? "총괄표 다운로드에 실패했습니다."
+                    : "엑셀 다운로드에 실패했습니다.",
+                );
+              }
+            }
+          }}
+        />
+      )}
+
       <Footer />
     </Body>
   );
@@ -225,6 +265,7 @@ const YearNavigator = styled.div`
 
   img {
     width: 13px;
+    cursor: pointer;
   }
 `;
 
@@ -238,6 +279,7 @@ const CalenderButton = styled.button`
   border: none;
   border-radius: 6px;
   background-color: #c1c6d1;
+  cursor: pointer;
 
   img {
     margin-right: 14px;
@@ -337,6 +379,11 @@ const OutputButton = styled.button`
   border: none;
   border-radius: 12px;
   background-color: #444f61;
+  cursor: pointer;
+
+  &:hover {
+    opacity: 0.9;
+  }
 `;
 
 const ModalOverlay = styled.div`
@@ -349,21 +396,21 @@ const ModalOverlay = styled.div`
 `;
 
 const CalendarBody = styled.div`
-  height: auto;
   position: relative;
+  width: 400px;
+  height: 300px;
   background: white;
   border-radius: 12px;
-  height: 300px;
 `;
 
 const CloseIcon = styled.img`
-  width: 20px;
-  height: 20px;
   position: absolute;
   top: 20px;
   right: 10px;
-  width: 30px;
+  width: 20px;
+  height: 30px;
   cursor: pointer;
+  z-index: 10;
 `;
 
 const StyledCalendar = styled(Calendar)`
